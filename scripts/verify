@@ -1,0 +1,13 @@
+#!/usr/bin/env bash
+# Fast gate that Claude Code runs before a session can finish: `bun run check`
+# minus the tsup build (lint, typecheck, dependency-cruiser boundaries, vitest).
+# The full check before a PR is still `bun run check`; CI also runs the
+# PostgresStore test against a real server.
+set -euo pipefail
+cd "$(dirname "$0")/.."
+
+bun install --frozen-lockfile
+bun run lint
+bun run typecheck
+bun run depcruise
+bun run test
