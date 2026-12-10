@@ -9,6 +9,8 @@ auth guards speak the Web `Request`/`Response` types, which `NextRequest` and
 `NextResponse` already are — so the same code runs in a route handler, in
 `middleware.ts`, or in a plain test.
 
+Made by [Lorenzo Scaturchio](https://lscaturchio.xyz).
+
 ## Install
 
 The package is distributed as a GitHub release tarball, pinned to a tag:
