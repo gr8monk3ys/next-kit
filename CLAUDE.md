@@ -15,7 +15,11 @@ them every time, not only when one happens to trigger:
   for the PR body. Prefer them over overlapping skills from other plugins.
 - **Ponytail** is always on: the simplest code that works, no unrequested
   abstractions or dependencies. Run `ponytail-review` on the diff before
-  opening a PR and cut what the task didn't need.
+  opening a PR and cut what the task didn't need. Simplest correct fix at the
+  root cause, not the smallest diff.
+- **Corrections become checks:** a mistake corrected twice becomes a lint,
+  type or test whose error names the fix; delete the prose once it lands.
+  `scripts/agent_ratchet.py` fails any new suppression or uncited TODO.
 - **Plan first:** anything bigger than a quick fix starts as a one-page plan
   in `docs/plans/` (skill `plan-first`), then a fresh context builds from it.
 - **Prove it:** a failing test first, `./scripts/verify` green, and the change
@@ -53,4 +57,3 @@ Single-context: `GLOSSARY.md` + `docs/adr/` at the repo root. See `docs/agents/d
 - `bun run check`: lint, typecheck, dependency-cruiser boundaries, tests and build. Run it before every PR.
 - Install the pre-commit hook once with `bunx simple-git-hooks`.
 - `bun run build` rewrites the committed `dist/`; commit it with any `src/` change (CI fails on a stale `dist/`).
-- Module boundaries: `rate-limit`, `auth` and `stripe` must not import each other (`.dependency-cruiser.cjs`). See `docs/adr/0002-committed-dist-and-subpath-exports.md`.
