@@ -65,7 +65,7 @@
     "prepack": "bun run build",
     "lint": "eslint .",
     "depcruise": "depcruise src --config .dependency-cruiser.cjs",
-    "check": "bun run lint && bun run typecheck && bun run depcruise && bun run test && bun run build"
+    "check": "python3 scripts/agent_ratchet.py && bun run lint && bun run typecheck && bun run depcruise && bun run test && bun run build"
   },
   "peerDependencies": {
     "@clerk/nextjs": ">=6",
