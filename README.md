@@ -1,57 +1,107 @@
 # @gr8monk3ys/next-kit
 
-Server-side building blocks for Next.js apps, extracted from implementations
-that had been rewritten once per project: rate limiting, Stripe, and auth
-guards for Better Auth (and Clerk, kept for existing consumers).
+The server code I kept rewriting in every Next.js app, written once: rate limiting, Stripe, and auth guards for Better Auth and Clerk.
 
-Every export is framework-neutral where it can be — the rate limiter and the
-auth guards speak the Web `Request`/`Response` types, which `NextRequest` and
-`NextResponse` already are — so the same code runs in a route handler, in
-`middleware.ts`, or in a plain test.
+The rate limiter is the part to read. The obvious way to write one keys on the first entry of `x-forwarded-for`, and that entry is whatever the caller typed. Change it on every request and you are never limited. This one reads the entry your own edge added:
 
-Made by [Lorenzo Scaturchio](https://lscaturchio.xyz).
+```ts
+import { createRateLimiter } from "@gr8monk3ys/next-kit/rate-limit";
+
+const limiter = createRateLimiter({ limit: 2, windowMs: 60_000 });
+
+for (const forged of ["1.1.1.1", "2.2.2.2", "3.3.3.3"]) {
+  const request = new Request("https://app.example/api", {
+    headers: { "x-forwarded-for": `${forged}, 203.0.113.7` },
+  });
+  const { ok, remaining } = await limiter.checkRequest(request);
+  console.log(forged, ok ? "allowed" : "blocked", remaining);
+}
+```
+
+```text
+1.1.1.1 allowed 1
+2.2.2.2 allowed 0
+3.3.3.3 blocked 0
+```
+
+Three forged addresses, one bucket.
+
+## What is in it
+
+| Import | What you get | Needs |
+| --- | --- | --- |
+| `/rate-limit` | Fixed-window limiter with memory, Redis and Postgres stores | nothing |
+| `/stripe` | A client built on first use, checkout, billing portal, webhook verification | `stripe` |
+| `/auth/better-auth` | `requireUser`, `requireRole`, `getUserOrNull`, `hasRole` | `better-auth`, `next` |
+| `/auth/clerk` | The same four, kept for apps already on Clerk | `@clerk/nextjs` |
+
+The limiter and the guards speak the Web `Request` and `Response` types, so the same code runs in a route handler, in middleware, or in a plain test.
 
 ## Install
 
-The package is distributed as a GitHub release tarball, pinned to a tag:
+It is not on npm. Point your `package.json` at a commit:
 
 ```json
 {
   "dependencies": {
-    "@gr8monk3ys/next-kit": "https://github.com/gr8monk3ys/next-kit/archive/refs/tags/v0.3.0.tar.gz"
+    "@gr8monk3ys/next-kit": "https://github.com/gr8monk3ys/next-kit/archive/90da158d7ad628c9ce16c5e522c8990cffa1a1f4.tar.gz"
   }
 }
 ```
 
-Then, in `next.config.*`:
+That is version 0.3.0, which has no release tag yet. The newest tag, `v0.2.0`, does not have the Better Auth guards.
+
+Then in `next.config.*`:
 
 ```js
 transpilePackages: ["@gr8monk3ys/next-kit"],
 ```
 
-That line is required. The `import` condition points at the package's
-TypeScript source (`src/`), which is what lets an app's own tooling compile it;
-`transpilePackages` is how you tell Next.js to do so. The `require` condition
-resolves to the compiled `dist/`, so CommonJS consumers — Jest, for one — need
-no configuration at all.
+That line is required: `import` resolves to the TypeScript source, and this is how you tell Next.js to compile it. `require` resolves to the compiled `dist/`, so Jest and other CommonJS consumers need no setup.
 
-Peer dependencies are all optional. Install only the ones for the subpaths you
-import: `stripe` for `/stripe`, `better-auth` and `next` for `/auth/better-auth`,
-`@clerk/nextjs` for `/auth/clerk`. The rate
-limiter needs nothing.
-
-## `@gr8monk3ys/next-kit/rate-limit`
+## Use it
 
 ```ts
-import {
-  createRateLimiter,
-  MemoryStore,
-  RedisStore,
-  withRateLimit,
-  rateLimitExceededResponse,
-} from "@gr8monk3ys/next-kit/rate-limit";
+import { withRateLimit } from "@gr8monk3ys/next-kit/rate-limit";
 
-// One limiter, checked by hand.
+export const GET = withRateLimit(
+  async (request: Request) => Response.json({ ok: true }),
+  { limit: 60, windowMs: 60_000, prefix: "general" },
+);
+```
+
+Over the limit, the caller gets a 429 with `retry-after` and `x-ratelimit-*` headers.
+
+```ts
+import { constructWebhookEvent } from "@gr8monk3ys/next-kit/stripe";
+
+export async function POST(request: Request) {
+  // Reads the raw body itself, so the signature still verifies.
+  const event = await constructWebhookEvent(request);
+  // ...
+}
+```
+
+```ts
+import { createBetterAuthGuards } from "@gr8monk3ys/next-kit/auth/better-auth";
+import { auth } from "@/lib/auth"; // your betterAuth({...}) instance
+
+export const { requireUser, requireRole } = createBetterAuthGuards({
+  auth,
+  resolveUser: (session) => session.user,
+});
+```
+
+The guards throw, they do not redirect. That suits route handlers. In a Server Component use `getUserOrNull()` and `redirect()`.
+
+## Reference
+
+<details>
+<summary>Rate limit: checking by hand</summary>
+
+```ts
+import { createRateLimiter, rateLimitExceededResponse } from "@gr8monk3ys/next-kit/rate-limit";
+
 const aiSearch = createRateLimiter({ limit: 10, windowMs: 60_000, prefix: "ai-search" });
 
 export async function POST(request: Request) {
@@ -59,18 +109,15 @@ export async function POST(request: Request) {
   if (!result.ok) return rateLimitExceededResponse(result);
   // ...
 }
-
-// Or wrapped, which is the same thing with the boilerplate removed.
-export const GET = withRateLimit(
-  async (request: Request) => Response.json({ ok: true }),
-  { limit: 60, windowMs: 60_000, prefix: "general" },
-);
 ```
 
 `check(key)` returns `{ ok, limit, remaining, resetAt, retryAfter? }`.
 `retryAfter` (seconds) is present only when the request was blocked.
 
-### Stores
+</details>
+
+<details>
+<summary>Rate limit: memory, Redis and Postgres stores</summary>
 
 `MemoryStore` (the default) is a per-process counter. It does not survive a
 restart and it does not coordinate across instances — acceptable as a
@@ -176,27 +223,10 @@ Rows do not expire on their own. A key's expired row is reused by its next hit,
 and `hit` deletes the rest every `cleanupIntervalMs` (default 5 minutes, `0` to
 turn it off and call `limiter.cleanup()` from a cron instead).
 
-### Fixed window, not sliding
+</details>
 
-The stores implement a **fixed window**: the first request starts a window of
-`windowMs`, subsequent requests increment a counter, and the window resets once
-it expires.
-
-That is the algorithm the majority of the implementations this was extracted
-from used: seven of the nine surveyed kept a `{ count, resetAt }` pair per key.
-The other two kept a list of request timestamps and pruned it on every call,
-which is a sliding window; both paid for it in memory proportional to the
-traffic they were trying to limit.
-
-All three stores use it, so a limiter enforces the same thing whichever backs
-it — which was not true of the code this replaced.
-
-A fixed window admits, worst case, up to `2 × limit` requests across a window
-boundary. If that matters more to you than the cost, keep a sliding window
-outside this package — the `RateLimitStore` interface is three methods and is
-public for exactly that reason.
-
-### Choosing the bucket key
+<details>
+<summary>Rate limit: which headers you can trust, where</summary>
 
 `getClientId(request)` is the default `keyFn`, and it exists because the obvious
 implementation is wrong. `x-forwarded-for` is a list that proxies *append* to,
@@ -241,7 +271,10 @@ and never shares a bucket with itself. The same is true of
 `trustedHeaders` *replaces* the list outright, for an edge this package does
 not know about. Declare the platform you actually deploy on, and nothing else.
 
-## `@gr8monk3ys/next-kit/stripe`
+</details>
+
+<details>
+<summary>Stripe: checkout, webhooks, pinning an API version</summary>
 
 ```ts
 import {
@@ -290,7 +323,10 @@ setDefaultStripeConfig({ apiVersion: "2026-05-27.dahlia" });
 Pass `config` to `getStripe()` only when you want a *separate* client with
 different settings — each distinct config gets its own instance.
 
-## `@gr8monk3ys/next-kit/auth/better-auth`
+</details>
+
+<details>
+<summary>Better Auth guards</summary>
 
 ```ts
 import { createBetterAuthGuards, activeOrganizationRole } from "@gr8monk3ys/next-kit/auth/better-auth";
@@ -334,7 +370,10 @@ The guards throw exactly like the Clerk ones below: map them with
 plus `redirect()` in a Server Component. `UnauthorizedError`, `ForbiddenError`
 and `authErrorResponse` are the same objects in both subpaths.
 
-## `@gr8monk3ys/next-kit/auth/clerk`
+</details>
+
+<details>
+<summary>Clerk guards</summary>
 
 Kept for existing consumers; new apps should use `auth/better-auth`.
 
@@ -404,19 +443,35 @@ a stand-in for tests.
 401 / 403 JSON response and returns `null` for anything else, so a catch block
 can re-throw what it does not recognise.
 
+</details>
+
+### Fixed window, not sliding
+
+The stores implement a **fixed window**: the first request starts a window of
+`windowMs`, subsequent requests increment a counter, and the window resets once
+it expires.
+
+That is the algorithm the majority of the implementations this was extracted
+from used: seven of the nine surveyed kept a `{ count, resetAt }` pair per key.
+The other two kept a list of request timestamps and pruned it on every call,
+which is a sliding window; both paid for it in memory proportional to the
+traffic they were trying to limit.
+
+All three stores use it, so a limiter enforces the same thing whichever backs
+it — which was not true of the code this replaced.
+
+A fixed window admits, worst case, up to `2 × limit` requests across a window
+boundary. If that matters more to you than the cost, keep a sliding window
+outside this package — the `RateLimitStore` interface is three methods and is
+public for exactly that reason.
+
 ## Development
 
 ```bash
 bun install
-bun run test        # vitest
-bun run typecheck   # tsc --noEmit
-bun run build       # tsup -> dist/
+bun run check    # ratchet, eslint, types, import boundaries, tests, build
 ```
 
-`dist/` is committed. The tarball is a `git archive` of the tag, so anything not
-in the repository is not in the package — and the `require` condition resolves
-into `dist/`.
+`dist/` is committed, because the tarball is a `git archive` of the repository and `require` resolves into `dist/`. Commit the rebuilt files with any change to `src/`. CI fails on a stale one.
 
-## License
-
-MIT
+MIT licensed. Made by [Lorenzo Scaturchio](https://lscaturchio.xyz).
